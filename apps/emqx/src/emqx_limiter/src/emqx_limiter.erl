@@ -89,7 +89,7 @@
 -define(LISTENER_LIMITS, [max_conn]).
 -define(ZONE_LIMITS, [max_conn, messages, bytes]).
 
-%% remember to keep similar macro in `emqx_mt_limiter` in sync, if necessary.
+%% The names without a zone limiter; keep in sync with `emqx_limiter_conn`.
 -define(IS_CHANNEL_ONLY_LIMITER(NAME), ((NAME) =:= subscribes)).
 
 %%--------------------------------------------------------------------

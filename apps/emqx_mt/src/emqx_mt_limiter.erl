@@ -60,12 +60,6 @@ If one of the limiters lack configuration, we simply don't do each action above.
 -define(DELIVERY_MESSAGES_LIM_NAME, delivery_messages).
 -define(SUBSCRIBES_LIM_NAME, subscribes).
 
--define(IS_CHANNEL_ONLY_LIMITER(NAME),
-    ((NAME) =:= ?DELIVERY_BYTES_LIM_NAME orelse
-        (NAME) =:= ?DELIVERY_MESSAGES_LIM_NAME orelse
-        (NAME) =:= ?SUBSCRIBES_LIM_NAME)
-).
-
 -define(tenant, tenant).
 -define(client, client).
 

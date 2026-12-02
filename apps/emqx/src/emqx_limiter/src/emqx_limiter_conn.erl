@@ -100,6 +100,10 @@ for the others are put back.
 """.
 -spec try_consume(t(), emqx_types:clientinfo(), [need()]) ->
     {true, t()} | {false, t(), emqx_limiter_client:reason()}.
+try_consume(Container, ClientInfo, Needs) when is_map(Container) ->
+    %% A limiter container of an older release, kept by a connection over a
+    %% code change: start over with fresh buckets.
+    try_consume(active, ClientInfo, Needs);
 try_consume(Q, ClientInfo, Needs) ->
     consume(Needs, Q, ClientInfo, []).
 

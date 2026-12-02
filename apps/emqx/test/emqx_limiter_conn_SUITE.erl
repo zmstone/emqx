@@ -14,7 +14,7 @@
 -define(LISTENER, 'tcp:conn_test').
 -define(NS, <<"conn_test_ns">>).
 -define(CI, #{zone => ?ZONE, listener => ?LISTENER}).
--define(MT_CI, (?CI)#{client_attrs => #{<<"tns">> => ?NS}}).
+-define(MT_CI, #{zone => ?ZONE, listener => ?LISTENER, client_attrs => #{<<"tns">> => ?NS}}).
 
 -define(UNLIMITED, #{capacity => infinity}).
 

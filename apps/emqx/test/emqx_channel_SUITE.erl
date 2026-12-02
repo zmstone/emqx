@@ -1114,7 +1114,7 @@ t_quota_refresh_resolves_session_limiter(_) ->
             delivery_messages_rate => MessagesRate
         }),
         Chann1 = emqx_channel:refresh_quota(Chann),
-        ?assertMatch(#session{quota = #{}}, emqx_channel:info(session_state, Chann1))
+        ?assertMatch(#session{quota = active}, emqx_channel:info(session_state, Chann1))
     after
         emqx_limiter:delete_listener_limiters(ListenerId)
     end.

@@ -1280,7 +1280,7 @@ test_dequeue_dropped_does_not_spend_budget(ListenerId, Flags) ->
         ]),
         S0
     ),
-    S1 = emqx_session_mem:enqueue(clientinfo(), Pending, S0),
+    S1 = emqx_session_mem:enqueue(clientinfo(#{listener => ListenerId}), Pending, S0),
     {ok,
         [
             {undefined, #message{qos = 0, payload = <<"message">>}},
@@ -1288,7 +1288,7 @@ test_dequeue_dropped_does_not_spend_budget(ListenerId, Flags) ->
             {1, #message{payload = <<>>}}
         ],
         S2} =
-        emqx_session_mem:dequeue(clientinfo(), Flags, S1),
+        emqx_session_mem:dequeue(clientinfo(#{listener => ListenerId}), Flags, S1),
     ?assertEqual(0, emqx_session_mem:info(mqueue_len, S2)).
 
 -doc "Outgoing budget uses configured max inflight, allowing a large QoS0 batch even when inflight is full.".
@@ -1796,21 +1796,30 @@ t_delivery_quota_resolved_on_create(_TCConfig) ->
     ?assertMatch({set_timer, ?RETRY_DEQUEUE_TIMER, _}, Effect).
 
 -doc """
-A container installed by a `session.limiter_adjustment` callback, on a listener
-with no delivery limit, survives a quota refresh and keeps limiting delivery.
+Limits installed by a `session.limiter_adjustment` callback (here: the client
+limits of a namespace), on a listener with no delivery limit, survive a quota
+refresh and keep limiting delivery.
 """.
 t_delivery_quota_hook_container_survives_refresh(_TCConfig) ->
     ListenerId = 'tcp:hook_no_limit',
-    SourceListenerId = 'tcp:hook_source',
+    Ns = <<"hook_ns">>,
     create_limiters(ListenerId, #{}),
     ?on_exit(delete_limiters(ListenerId)),
-    create_limiters(SourceListenerId, #{<<"delivery_messages_rate">> => <<"2/1s">>}),
-    ?on_exit(delete_limiters(SourceListenerId)),
-    Hook = {?MODULE, install_session_limiter, [SourceListenerId]},
+    {ok, Rate} = emqx_limiter_schema:to_rate("2/1s"),
+    ok = emqx_limiter:create_group(
+        exclusive,
+        {mt_client, Ns},
+        [
+            {Name, emqx_limiter:config_unlimited()}
+         || Name <- [messages, bytes, subscribes, delivery_bytes]
+        ] ++ [{delivery_messages, emqx_limiter:config_from_rate(Rate)}]
+    ),
+    ?on_exit(emqx_limiter:delete_group({mt_client, Ns})),
+    Hook = {?MODULE, install_session_limiter, []},
     ok = emqx_hooks:add('session.limiter_adjustment', Hook, 0),
     ?on_exit(emqx_hooks:del('session.limiter_adjustment', Hook)),
     Session0 = session(#{listener => ListenerId}, #{}),
-    ?assertMatch(#session{quota = active}, Session0),
+    ?assertMatch(#session{quota = {mt, _, undefined}}, Session0),
     Session1 = emqx_session_mem:refresh_quota(Session0),
     ?assertEqual(Session0#session.quota, Session1#session.quota),
     Delivers = enrich(
@@ -1821,12 +1830,13 @@ t_delivery_quota_hook_container_survives_refresh(_TCConfig) ->
         ],
         Session1
     ),
+    ClientInfo = clientinfo(#{listener => ListenerId, client_attrs => #{<<"tns">> => Ns}}),
     {Effect, [_Pub1, _Pub2], _Session2} =
-        emqx_session_mem:deliver(clientinfo(#{listener => ListenerId}), Delivers, [], Session1),
+        emqx_session_mem:deliver(ClientInfo, Delivers, [], Session1),
     ?assertMatch({set_timer, ?RETRY_DEQUEUE_TIMER, _}, Effect).
 
-install_session_limiter(_ClientInfo, _Limiter, _SourceListenerId) ->
-    {ok, emqx_limiter_conn:new()}.
+install_session_limiter(_ClientInfo, _Limiter) ->
+    {ok, emqx_limiter_conn:new_mt(false, true)}.
 
 -doc """
 A session without a listener has no delivery limiter, and a refresh does not

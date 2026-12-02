@@ -25,8 +25,6 @@
 -export([
     create_esockd_limiter_client/2,
     create_listener_limiter_client/2,
-    create_channel_client_container/2,
-    create_session_client_container/1,
     channel_limits_configured/2,
     session_limits_configured/1
 ]).
@@ -144,17 +142,9 @@ try_delete_group(Group) ->
             ok
     end.
 
--spec create_channel_client_container(zone(), listener_id()) -> emqx_limiter_client_container:t().
-create_channel_client_container(ZoneName, ListenerId) ->
-    create_channel_client_container(ZoneName, ListenerId, ?CHANNEL_LIMITS).
-
--spec create_session_client_container(listener_id()) -> emqx_limiter_client_container:t().
-create_session_client_container(ListenerId) ->
-    create_session_client_container(ListenerId, ?SESSION_LIMITS).
-
 %% Check whether any channel limiter has a finite limit. The groups checked here
-%% must be the ones `channel_limiter_ids/3` returns, so that a caller can skip
-%% creating the container when this returns `false`.
+%% must be the ones `emqx_limiter_conn` consumes from, so that a caller can skip
+%% installing the limits when this returns `false`.
 -spec channel_limits_configured(zone(), listener_id()) -> boolean().
 channel_limits_configured(ZoneName, ListenerId) ->
     ZoneNames = [Name || Name <- ?CHANNEL_LIMITS, not ?IS_CHANNEL_ONLY_LIMITER(Name)],
@@ -426,32 +416,6 @@ create_listener_limiter(ZoneName, ListenerId, Name) ->
     emqx_limiter_composite:new([
         ZoneLimiterClient, ListenerLimiterClient
     ]).
-
-%% Containers hold lazy entries: compact limiter id lists that connect into
-%% real clients on the first consume after a finite limit is configured.
-
-channel_limiter_ids(_ZoneName, ListenerId, Name) when ?IS_CHANNEL_ONLY_LIMITER(Name) ->
-    [{channel_group(ListenerId), Name}];
-channel_limiter_ids(ZoneName, ListenerId, Name) ->
-    [{zone_group(ZoneName), Name}, {channel_group(ListenerId), Name}].
-
-create_channel_client_container(ZoneName, ListenerId, Names) ->
-    Clients = lists:map(
-        fun(Name) ->
-            {Name, {lazy, channel_limiter_ids(ZoneName, ListenerId, Name)}}
-        end,
-        Names
-    ),
-    emqx_limiter_client_container:new(Clients).
-
-create_session_client_container(ListenerId, Names) ->
-    Clients = lists:map(
-        fun(Name) ->
-            {Name, {lazy, [{channel_group(ListenerId), Name}]}}
-        end,
-        Names
-    ),
-    emqx_limiter_client_container:new(Clients).
 
 %% NOTE
 %% all limiter names are predefined, so we ignore atom leakage threat

@@ -126,7 +126,7 @@
     %% Authentication Data Cache
     auth_cache :: option(map()),
     %% Quota checkers
-    quota :: option(emqx_limiter_client_container:t()),
+    quota :: option(emqx_limiter_conn:t()),
     %% Timers
     timers :: #{
         %% Common timers
@@ -813,14 +813,14 @@ post_process_connect(
             handle_out(connack, ?RC_UNSPECIFIED_ERROR, Channel)
     end.
 
-%% A hook callback may install a limiter container at connect time
+%% A hook callback may install the limits at connect time
 %% (e.g. multi-tenant limiters). Otherwise the field stays `undefined`
 %% until refresh_quota/1 finds a finite limit for the zone or the listener.
 adjust_limiter(ClientInfo) ->
     emqx_hooks:'channel.limiter_adjustment'(ClientInfo, undefined).
 
 -doc """
-Build the limiter container when the channel has none and a finite limit is
+Install the limits when the channel has none and a finite limit is
 configured for its zone or listener. Do the same for the session delivery
 limiter. The connection calls this at CONNECT and on each stats timer, so a
 limit configured at runtime applies after at most one stats interval.
@@ -840,17 +840,15 @@ refresh_channel_quota(#channel{quota = undefined, clientinfo = ClientInfo} = Cha
         false ->
             Channel;
         true ->
-            Channel#channel{
-                quota = emqx_limiter:create_channel_client_container(Zone, ListenerId)
-            }
+            Channel#channel{quota = emqx_limiter_conn:new()}
     end;
 refresh_channel_quota(Channel) ->
     Channel.
 
 try_consume_quota(_Needs, #channel{quota = undefined} = Channel) ->
     {true, Channel};
-try_consume_quota(Needs, #channel{quota = Quota0} = Channel) ->
-    case emqx_limiter_client_container:try_consume(Quota0, Needs) of
+try_consume_quota(Needs, #channel{quota = Quota0, clientinfo = ClientInfo} = Channel) ->
+    case emqx_limiter_conn:try_consume(Quota0, ClientInfo, Needs) of
         {true, Quota} ->
             {true, Channel#channel{quota = Quota}};
         {false, Quota, Reason} ->

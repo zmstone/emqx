@@ -97,9 +97,9 @@ If one of the limiters lack configuration, we simply don't do each action above.
     tns(),
     client | session
 ) ->
-    emqx_limiter_client_container:t().
-create_channel_client_container(Zone, ListenerId, Ns, Level) ->
-    create_client_container(Zone, ListenerId, Ns, client_limiter_names(Level)).
+    emqx_limiter_conn:t().
+create_channel_client_container(_Zone, _ListenerId, Ns, _Level) ->
+    create_limits(Ns).
 
 create_tenant_limiter_group(Ns, Config) ->
     LimiterConfigs = tenant_limiter_options(Config),
@@ -162,12 +162,6 @@ adjust_limiter(_ClientInfo, _Limiter, _Level) ->
 %% Internal fns
 %%------------------------------------------------------------------------------
 
-zone_group(Zone) ->
-    {zone, Zone}.
-
-channel_group(ListenerId) ->
-    {channel, ListenerId}.
-
 tenant_group(Ns) ->
     {mt_tenant, Ns}.
 
@@ -225,41 +219,15 @@ client_limiter_options(Config) ->
         client_limiter_names()
     ).
 
-create_client_container(Zone, ListenerId, Ns, Names) ->
-    Clients = lists:map(
-        fun(Name) ->
-            LimiterClient = create_limiter(Zone, ListenerId, Ns, Name),
-            {Name, LimiterClient}
-        end,
-        Names
-    ),
-    emqx_limiter_client_container:new(Clients).
+%% Which groups apply is decided here, at hook time: a group that the
+%% client connected with and that is gone later denies (fail closed).
+create_limits(Ns) ->
+    Tenant = is_configured(emqx_mt_config:get_tenant_limiter_config(Ns)),
+    Client = is_configured(emqx_mt_config:get_client_limiter_config(Ns)),
+    emqx_limiter_conn:new_mt(Tenant, Client).
 
-%% Entries are lazy: the container connects the clients on the first
-%% consume after a finite limit exists (see emqx_limiter_client_container).
-%% Which groups apply is still decided here, at hook time.
-create_limiter(Zone, ListenerId, Ns, Name) ->
-    {lazy, tenant_limiter_specs(Zone, Ns, Name) ++ client_limiter_specs(ListenerId, Ns, Name)}.
-
-tenant_limiter_specs(_Zone, _Ns, Name) when ?IS_CHANNEL_ONLY_LIMITER(Name) ->
-    [];
-tenant_limiter_specs(Zone, Ns, Name) ->
-    ZoneSpec = {zone_group(Zone), Name},
-    case emqx_mt_config:get_tenant_limiter_config(Ns) of
-        {ok, #{}} ->
-            [ZoneSpec, {{tenant_group(Ns), Name}, #{not_found_mode => close}}];
-        _ ->
-            [ZoneSpec]
-    end.
-
-client_limiter_specs(ListenerId, Ns, Name) ->
-    case emqx_mt_config:get_client_limiter_config(Ns) of
-        {ok, #{}} ->
-            [{{client_group(Ns), Name}, #{not_found_mode => close}}];
-        _ ->
-            %% TODO: Isolate implementation details in `emqx_limiter` API.
-            [{channel_group(ListenerId), Name}]
-    end.
+is_configured({ok, #{}}) -> true;
+is_configured(_) -> false.
 
 ensure_group_absent(Group) ->
     try emqx_limiter:delete_group(Group) of

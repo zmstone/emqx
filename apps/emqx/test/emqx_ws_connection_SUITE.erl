@@ -1075,7 +1075,7 @@ channel(InitFields) ->
         #{receive_maximum => 0, expiry_interval => 0},
         _WillMsg = undefined
     ),
-    Limiter = emqx_limiter:create_channel_client_container(default, Listener),
+    Limiter = emqx_limiter_conn:new(),
     maps:fold(
         fun(Field, Value, Channel) ->
             emqx_channel:set_field(Field, Value, Channel)

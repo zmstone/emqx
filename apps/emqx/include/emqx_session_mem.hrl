@@ -24,10 +24,10 @@
     %% `{empty, MaxLen}` is a placeholder for an empty queue: the queue is
     %% built from the zone config on the first enqueue.
     mqueue :: emqx_mqueue:mqueue() | {empty, non_neg_integer()},
-    %% Delivery rate limiters.
-    %% `{lazy, ListenerId}` is a placeholder: the container is built on
-    %% first delivery, once a finite limit is configured.
-    quota :: emqx_limiter_client_container:t() | false | {lazy, emqx_limiter:listener_id()},
+    %% Delivery rate limits.
+    %% `{lazy, ListenerId}` is a placeholder: the limits are installed on
+    %% the stats timer, once a finite limit is configured.
+    quota :: emqx_limiter_conn:t() | false | {lazy, emqx_limiter:listener_id()},
     %% Next packet id of the session
     next_pkt_id = 1 :: emqx_types:packet_id(),
     %% Client -> Broker: QoS2 messages received from the client, but

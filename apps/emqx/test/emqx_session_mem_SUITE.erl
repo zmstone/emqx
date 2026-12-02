@@ -892,19 +892,25 @@ t_deliver_qos0_after_rate_limited_decongestion(_) ->
         ],
         S0
     ),
-    {ok, [], S1} = emqx_session_mem:deliver(clientinfo(), Delivers, [congested], S0),
+    {ok, [], S1} = emqx_session_mem:deliver(
+        clientinfo(#{listener => ListenerId}), Delivers, [congested], S0
+    ),
     %% Enqueue did not materialize or consume the limiter. Only actual delivery
     %% spends the two available tokens; the remaining QoS0 messages are dropped.
     ?assertEqual(S0#session.quota, S1#session.quota),
     ?assertEqual(4, emqx_session_mem:info(mqueue_len, S1)),
     {ok, [{undefined, First}, {undefined, Second}], S2} =
-        emqx_session_mem:handle_signal(clientinfo(), {connection, decongested, #{}}, S1),
+        emqx_session_mem:handle_signal(
+            clientinfo(#{listener => ListenerId}), {connection, decongested, #{}}, S1
+        ),
     ?assertEqual(<<"first">>, emqx_message:payload(First)),
     ?assertEqual(<<"second">>, emqx_message:payload(Second)),
     ?assertEqual(0, emqx_session_mem:info(inflight_cnt, S2)),
     ?assertEqual(0, emqx_session_mem:info(mqueue_len, S2)),
     {ok, [], S2} =
-        emqx_session_mem:handle_timeout(clientinfo(), ?RETRY_DEQUEUE_TIMER, [], S2).
+        emqx_session_mem:handle_timeout(
+            clientinfo(#{listener => ListenerId}), ?RETRY_DEQUEUE_TIMER, [], S2
+        ).
 
 t_deliver_qos0_when_inflight_is_full_no_store_qos0(_) ->
     Session = session(#{
@@ -948,12 +954,12 @@ test_delivery_limiter_mixed(Path) ->
     {Effect, Publishes, S1} =
         case Path of
             deliver ->
-                emqx_session_mem:deliver(clientinfo(), Delivers, [], S0);
+                emqx_session_mem:deliver(clientinfo(#{listener => ListenerId}), Delivers, [], S0);
             dequeue ->
                 emqx_session_mem:dequeue(
-                    clientinfo(),
+                    clientinfo(#{listener => ListenerId}),
                     [],
-                    emqx_session_mem:enqueue(clientinfo(), Delivers, S0)
+                    emqx_session_mem:enqueue(clientinfo(#{listener => ListenerId}), Delivers, S0)
                 )
         end,
     ?assertMatch({set_timer, ?RETRY_DEQUEUE_TIMER, _}, Effect),
@@ -963,13 +969,15 @@ test_delivery_limiter_mixed(Path) ->
     ?assertEqual(2, emqx_mqueue:num_qos12(S1#session.mqueue)),
     %% An early retry must also leave the QoS0 behind the blocked QoS1 untouched.
     {Retry, [], Blocked} =
-        emqx_session_mem:handle_timeout(clientinfo(), ?RETRY_DEQUEUE_TIMER, [], S1),
+        emqx_session_mem:handle_timeout(
+            clientinfo(#{listener => ListenerId}), ?RETRY_DEQUEUE_TIMER, [], S1
+        ),
     ?assertMatch({set_timer, ?RETRY_DEQUEUE_TIMER, _}, Retry),
     ?assertEqual(S1#session.mqueue, Blocked#session.mqueue),
     %% New QoS1 must not bypass the retained QoS1 once quota is restored.
     S2 = emqx_session_mem:set_field(quota, limiter_client(ListenerId), S1),
     Later = enrich([delivery(?QOS_1, <<"ordered">>, <<"later">>)], S2),
-    {ok, [], S3} = emqx_session_mem:deliver(clientinfo(), Later, [], S2),
+    {ok, [], S3} = emqx_session_mem:deliver(clientinfo(#{listener => ListenerId}), Later, [], S2),
     ?assertEqual(S2#session.quota, S3#session.quota),
     {ok,
         [
@@ -979,7 +987,9 @@ test_delivery_limiter_mixed(Path) ->
             {3, #message{payload = <<"later">>}}
         ],
         Session4} =
-        emqx_session_mem:handle_timeout(clientinfo(), ?RETRY_DEQUEUE_TIMER, [], S3),
+        emqx_session_mem:handle_timeout(
+            clientinfo(#{listener => ListenerId}), ?RETRY_DEQUEUE_TIMER, [], S3
+        ),
     ?assertEqual(0, emqx_session_mem:info(mqueue_len, Session4)).
 
 -doc "Congestion postpones QoS0 while allowing QoS1/2 to fill available inflight slots.".
@@ -1067,26 +1077,34 @@ t_congestion_limiter_retry(_) ->
         ],
         S0
     ),
-    S1 = emqx_session_mem:enqueue(clientinfo(), Pending, S0),
+    S1 = emqx_session_mem:enqueue(clientinfo(#{listener => ListenerId}), Pending, S0),
     {ok, S2} =
-        emqx_session_mem:handle_signal(clientinfo(), {connection, congested, #{}}, S1),
+        emqx_session_mem:handle_signal(
+            clientinfo(#{listener => ListenerId}), {connection, congested, #{}}, S1
+        ),
     {{set_timer, ?RETRY_DEQUEUE_TIMER, _}, [{undefined, #message{payload = <<"first">>}}], S3} =
-        emqx_session_mem:dequeue(clientinfo(), [congested], S2),
+        emqx_session_mem:dequeue(clientinfo(#{listener => ListenerId}), [congested], S2),
     %% Rejected QoS1 stops draining before the next QoS0.
     ?assertEqual(1, emqx_mqueue:num_qos0(S3#session.mqueue)),
     ?assertEqual(2, emqx_mqueue:num_qos12(S3#session.mqueue)),
     {{set_timer, ?RETRY_DEQUEUE_TIMER, _}, [], Blocked} =
-        emqx_session_mem:handle_timeout(clientinfo(), ?RETRY_DEQUEUE_TIMER, [congested], S3),
+        emqx_session_mem:handle_timeout(
+            clientinfo(#{listener => ListenerId}), ?RETRY_DEQUEUE_TIMER, [congested], S3
+        ),
     ?assertEqual(S3#session.mqueue, Blocked#session.mqueue),
     S4 = emqx_session_mem:set_field(quota, limiter_client(ListenerId), Blocked),
     {{set_timer, ?RETRY_DEQUEUE_TIMER, _}, [{1, #message{qos = 1}}], S5} =
-        emqx_session_mem:handle_timeout(clientinfo(), ?RETRY_DEQUEUE_TIMER, [congested], S4),
+        emqx_session_mem:handle_timeout(
+            clientinfo(#{listener => ListenerId}), ?RETRY_DEQUEUE_TIMER, [congested], S4
+        ),
     %% With the first QoS1 delivered, the following over-limit QoS0 is dropped.
     ?assertEqual(0, emqx_mqueue:num_qos0(S5#session.mqueue)),
     ?assertEqual(1, emqx_mqueue:num_qos12(S5#session.mqueue)),
     S6 = emqx_session_mem:set_field(quota, limiter_client(ListenerId), S5),
     {ok, [{2, #message{qos = 2}}], S7} =
-        emqx_session_mem:handle_timeout(clientinfo(), ?RETRY_DEQUEUE_TIMER, [congested], S6),
+        emqx_session_mem:handle_timeout(
+            clientinfo(#{listener => ListenerId}), ?RETRY_DEQUEUE_TIMER, [congested], S6
+        ),
     ?assertEqual(0, emqx_session_mem:info(mqueue_len, S7)).
 
 -doc "Congested dequeue uses bounded mixed-QoS batches even with unlimited inflight; ACKs resume draining.".
@@ -1644,14 +1662,18 @@ t_retry_dequeue_qos0(_TCConfig) ->
     %% Only two messages come out.
     %% No timer should have been armed.
     {ok, [_Pub1, _Pub2], Session1} =
-        emqx_session_mem:deliver(clientinfo(), Delivers, [], Session0),
+        emqx_session_mem:deliver(clientinfo(#{listener => ListenerId}), Delivers, [], Session0),
     %% Immediately retrying would yield no messages, if it were attempted.
-    {ok, [], Session2} = emqx_session_mem:dequeue(clientinfo(), [], Session1),
+    {ok, [], Session2} = emqx_session_mem:dequeue(
+        clientinfo(#{listener => ListenerId}), [], Session1
+    ),
     %% After rate tokens are restored, no more messages are returned, because QoS 0
     %% messages are dropped.
     Session3 = emqx_session_mem:set_field(quota, limiter_client(ListenerId), Session2),
     {ok, [], _Session4} =
-        emqx_session_mem:handle_timeout(clientinfo(), ?RETRY_DEQUEUE_TIMER, [], Session3).
+        emqx_session_mem:handle_timeout(
+            clientinfo(#{listener => ListenerId}), ?RETRY_DEQUEUE_TIMER, [], Session3
+        ).
 
 t_retry_dequeue_qos1(TCConfig) ->
     test_retry_dequeue(?QOS_1, TCConfig).
@@ -1682,19 +1704,25 @@ test_retry_dequeue(QoS, _TCConfig) ->
     ),
     %% Only two messages come out.
     {Effect1, [_Pub1, _Pub2], Session1} =
-        emqx_session_mem:deliver(clientinfo(), Delivers, [], Session0),
+        emqx_session_mem:deliver(clientinfo(#{listener => ListenerId}), Delivers, [], Session0),
     ?assertMatch({set_timer, ?RETRY_DEQUEUE_TIMER, _}, Effect1),
     %% Immediately retrying would yield no messages, if it were attempted.
-    {Effect2, [], Session2} = emqx_session_mem:dequeue(clientinfo(), [], Session1),
+    {Effect2, [], Session2} = emqx_session_mem:dequeue(
+        clientinfo(#{listener => ListenerId}), [], Session1
+    ),
     ?assertMatch({set_timer, ?RETRY_DEQUEUE_TIMER, _}, Effect2),
     %% After rate tokens are restored, it should yield more messages that were enqueued.
     Session3 = emqx_session_mem:set_field(quota, limiter_client(ListenerId), Session2),
     {ok, [_Pub3, _Pub4], Session4} =
-        emqx_session_mem:handle_timeout(clientinfo(), ?RETRY_DEQUEUE_TIMER, [], Session3),
+        emqx_session_mem:handle_timeout(
+            clientinfo(#{listener => ListenerId}), ?RETRY_DEQUEUE_TIMER, [], Session3
+        ),
     %% Nothing left.
     Session5 = emqx_session_mem:set_field(quota, limiter_client(ListenerId), Session4),
     {ok, [], _Session6} =
-        emqx_session_mem:handle_timeout(clientinfo(), ?RETRY_DEQUEUE_TIMER, [], Session5).
+        emqx_session_mem:handle_timeout(
+            clientinfo(#{listener => ListenerId}), ?RETRY_DEQUEUE_TIMER, [], Session5
+        ).
 
 -doc """
 The session keeps the compact limiter placeholder while no delivery limit is configured.
@@ -1707,7 +1735,7 @@ t_delivery_quota_lazy_stays_placeholder(_TCConfig) ->
     ?assertMatch(#session{quota = {lazy, ListenerId}}, Session0),
     Delivers = enrich([delivery(?QOS_1, <<"t1">>), delivery(?QOS_1, <<"t2">>)], Session0),
     {ok, [_Pub1, _Pub2], Session1} =
-        emqx_session_mem:deliver(clientinfo(), Delivers, [], Session0),
+        emqx_session_mem:deliver(clientinfo(#{listener => ListenerId}), Delivers, [], Session0),
     ?assertMatch(#session{quota = {lazy, ListenerId}}, Session1).
 
 -doc """
@@ -1737,12 +1765,12 @@ t_delivery_quota_lazy_hot_update(_TCConfig) ->
     ),
     %% Before the refresh, the placeholder applies no limit.
     {_Effect0, [_, _, _, _], #session{quota = {lazy, ListenerId}}} =
-        emqx_session_mem:deliver(clientinfo(), Delivers, [], Session0),
+        emqx_session_mem:deliver(clientinfo(#{listener => ListenerId}), Delivers, [], Session0),
     Session1 = emqx_session_mem:refresh_quota(Session0),
-    ?assertMatch(#session{quota = #{}}, Session1),
+    ?assertMatch(#session{quota = active}, Session1),
     %% Only two messages come out; the rest wait for the retry timer.
     {Effect, [_Pub1, _Pub2], _Session2} =
-        emqx_session_mem:deliver(clientinfo(), Delivers, [], Session1),
+        emqx_session_mem:deliver(clientinfo(#{listener => ListenerId}), Delivers, [], Session1),
     ?assertMatch({set_timer, ?RETRY_DEQUEUE_TIMER, _}, Effect).
 
 -doc """
@@ -1754,7 +1782,7 @@ t_delivery_quota_resolved_on_create(_TCConfig) ->
     create_limiters(ListenerId, #{<<"delivery_messages_rate">> => <<"2/1s">>}),
     ?on_exit(delete_limiters(ListenerId)),
     Session0 = session(#{listener => ListenerId}, #{}),
-    ?assertMatch(#session{quota = #{}}, Session0),
+    ?assertMatch(#session{quota = active}, Session0),
     Delivers = enrich(
         [
             delivery(?QOS_1, <<"t1">>),
@@ -1764,7 +1792,7 @@ t_delivery_quota_resolved_on_create(_TCConfig) ->
         Session0
     ),
     {Effect, [_Pub1, _Pub2], _Session1} =
-        emqx_session_mem:deliver(clientinfo(), Delivers, [], Session0),
+        emqx_session_mem:deliver(clientinfo(#{listener => ListenerId}), Delivers, [], Session0),
     ?assertMatch({set_timer, ?RETRY_DEQUEUE_TIMER, _}, Effect).
 
 -doc """
@@ -1782,7 +1810,7 @@ t_delivery_quota_hook_container_survives_refresh(_TCConfig) ->
     ok = emqx_hooks:add('session.limiter_adjustment', Hook, 0),
     ?on_exit(emqx_hooks:del('session.limiter_adjustment', Hook)),
     Session0 = session(#{listener => ListenerId}, #{}),
-    ?assertMatch(#session{quota = #{}}, Session0),
+    ?assertMatch(#session{quota = active}, Session0),
     Session1 = emqx_session_mem:refresh_quota(Session0),
     ?assertEqual(Session0#session.quota, Session1#session.quota),
     Delivers = enrich(
@@ -1794,11 +1822,11 @@ t_delivery_quota_hook_container_survives_refresh(_TCConfig) ->
         Session1
     ),
     {Effect, [_Pub1, _Pub2], _Session2} =
-        emqx_session_mem:deliver(clientinfo(), Delivers, [], Session1),
+        emqx_session_mem:deliver(clientinfo(#{listener => ListenerId}), Delivers, [], Session1),
     ?assertMatch({set_timer, ?RETRY_DEQUEUE_TIMER, _}, Effect).
 
-install_session_limiter(_ClientInfo, _Limiter, SourceListenerId) ->
-    {ok, emqx_limiter:create_session_client_container(SourceListenerId)}.
+install_session_limiter(_ClientInfo, _Limiter, _SourceListenerId) ->
+    {ok, emqx_limiter_conn:new()}.
 
 -doc """
 A session without a listener has no delivery limiter, and a refresh does not
@@ -1833,7 +1861,7 @@ t_delivery_quota_refresh_resolves_once(_TCConfig) ->
         delivery_messages_rate => MessagesRate
     }),
     Session1 = emqx_session_mem:refresh_quota(Session0),
-    ?assertMatch(#session{quota = #{}}, Session1),
+    ?assertMatch(#session{quota = active}, Session1),
     Session2 = emqx_session_mem:refresh_quota(Session1),
     ?assertEqual(Session1#session.quota, Session2#session.quota).
 
@@ -1857,7 +1885,7 @@ t_delivery_rate_limit_preserves_qos12_order(_TCConfig) ->
     %% Delivery limit admits `t0` delivery but not `t1`, this should make both `t1` & `t2`
     %% enter mqueue.
     {Effect, [_Msg1], Session1} =
-        emqx_session_mem:deliver(clientinfo(), Delivers, [], Session0),
+        emqx_session_mem:deliver(clientinfo(#{listener => ListenerId}), Delivers, [], Session0),
     ?assertMatch({set_timer, ?RETRY_DEQUEUE_TIMER, _}, Effect),
     ?assertEqual(1, emqx_session_mem:info(inflight_cnt, Session1)),
     ?assertEqual(2, emqx_session_mem:info(mqueue_len, Session1)),
@@ -1868,7 +1896,9 @@ t_delivery_rate_limit_preserves_qos12_order(_TCConfig) ->
     %% After cooldown, both `t1` and `t2` should pass through.
     Session2 = emqx_session_mem:set_field(quota, limiter_client(ListenerId), Session1),
     {ok, Publishes, _Session3} =
-        emqx_session_mem:handle_timeout(clientinfo(), ?RETRY_DEQUEUE_TIMER, [], Session2),
+        emqx_session_mem:handle_timeout(
+            clientinfo(#{listener => ListenerId}), ?RETRY_DEQUEUE_TIMER, [], Session2
+        ),
     ?assertMatch(
         [{_, #message{topic = <<"t1">>}}, {_, #message{topic = <<"t2">>}}],
         Publishes
@@ -1894,19 +1924,21 @@ t_delivery_rate_limit_puback(_TCConfig) ->
     ),
     %% Should have 3 messages enqueued
     {Effect1, [{PacketId1, _Pub1}, {PacketId2, _Pub2}], Session1} =
-        emqx_session_mem:deliver(clientinfo(), Delivers, [], Session0),
+        emqx_session_mem:deliver(clientinfo(#{listener => ListenerId}), Delivers, [], Session0),
     ?assertMatch({set_timer, ?RETRY_DEQUEUE_TIMER, _}, Effect1),
 
     %% Now, a puback comes in while limiter is still recovering.  It shouldn't yield more
     %% publishes.
     {Effect2, _, [], Session2} =
-        emqx_session_mem:puback(clientinfo(), PacketId1, [], Session1),
+        emqx_session_mem:puback(clientinfo(#{listener => ListenerId}), PacketId1, [], Session1),
     ?assertMatch({set_timer, ?RETRY_DEQUEUE_TIMER, _}, Effect2),
 
     %% After limiter tokens are restored, should dequeue the rest.
     Limiter = limiter_client(ListenerId),
     Session3 = emqx_session_mem:set_field(quota, Limiter, Session2),
-    {ok, _, [_, _], _Session3} = emqx_session_mem:puback(clientinfo(), PacketId2, [], Session3),
+    {ok, _, [_, _], _Session3} = emqx_session_mem:puback(
+        clientinfo(#{listener => ListenerId}), PacketId2, [], Session3
+    ),
 
     ok.
 
@@ -1931,20 +1963,24 @@ t_delivery_rate_limit_pubcomp(_TCConfig) ->
     ),
     %% Should have 3 messages enqueued
     {Effect1, [{PacketId1, _Pub1}, {PacketId2, _Pub2}], Session1} =
-        emqx_session_mem:deliver(clientinfo(), Delivers, [], Session0),
+        emqx_session_mem:deliver(clientinfo(#{listener => ListenerId}), Delivers, [], Session0),
     ?assertMatch({set_timer, ?RETRY_DEQUEUE_TIMER, _}, Effect1),
 
     %% Now, a puback comes in while limiter is still recovering.  It shouldn't yield more
     %% publishes.
     {ok, _, Session2} = emqx_session_mem:pubrec(PacketId1, Session1),
-    {Effect2, _, [], Session3} = emqx_session_mem:pubcomp(clientinfo(), PacketId1, [], Session2),
+    {Effect2, _, [], Session3} = emqx_session_mem:pubcomp(
+        clientinfo(#{listener => ListenerId}), PacketId1, [], Session2
+    ),
     ?assertMatch({set_timer, ?RETRY_DEQUEUE_TIMER, _}, Effect2),
 
     %% After limiter tokens are restored, should dequeue the rest.
     {ok, _, Session4} = emqx_session_mem:pubrec(PacketId2, Session3),
     Limiter = limiter_client(ListenerId),
     Session5 = emqx_session_mem:set_field(quota, Limiter, Session4),
-    {ok, _, [_, _], _Session5} = emqx_session_mem:pubcomp(clientinfo(), PacketId2, [], Session5).
+    {ok, _, [_, _], _Session5} = emqx_session_mem:pubcomp(
+        clientinfo(#{listener => ListenerId}), PacketId2, [], Session5
+    ).
 
 -doc """
 Verifies that the session offers each message that the delivery rate limit refuses to the
@@ -1985,7 +2021,7 @@ t_delivery_rate_limit_nack(_TCConfig) ->
         Session0
     ),
     {Effect, [{_, #message{topic = <<"sent">>}}], Session1} =
-        emqx_session_mem:deliver(clientinfo(), Delivers0, [], Session0),
+        emqx_session_mem:deliver(clientinfo(#{listener => ListenerId}), Delivers0, [], Session0),
     ?assertMatch({set_timer, ?RETRY_DEQUEUE_TIMER, _}, Effect),
     ?assertReceive({message_nack, <<"nacked/1">>}),
     ?assertReceive({message_nack, <<"nacked/0">>}),
@@ -2002,7 +2038,9 @@ t_delivery_rate_limit_nack(_TCConfig) ->
         [delivery(?QOS_0, <<"nacked/0">>), delivery(?QOS_0, <<"dropped/0">>)],
         Session2
     ),
-    {ok, [], Session3} = emqx_session_mem:deliver(clientinfo(), Delivers1, [], Session2),
+    {ok, [], Session3} = emqx_session_mem:deliver(
+        clientinfo(#{listener => ListenerId}), Delivers1, [], Session2
+    ),
     ?assertReceive({message_nack, <<"nacked/0">>}),
     ?assertReceive({delivery_dropped, <<"dropped/0">>, rate_limited}),
     ?assertNotReceive({delivery_dropped, _, _}),
@@ -2309,8 +2347,8 @@ inflight_ts(#message{extra = #{query_cursor := {Ts, _PacketId}}}) -> Ts.
 inflight_position(#message{extra = #{query_cursor := Cursor}}) ->
     Cursor.
 
-limiter_client(ListenerId) ->
-    emqx_limiter:create_session_client_container(ListenerId).
+limiter_client(_ListenerId) ->
+    emqx_limiter_conn:new().
 
 create_limiters(ListenerId, MQTTConfig) ->
     Opts = #{atom_key => true, required => false},
@@ -2326,11 +2364,11 @@ restart_limiters(ListenerId, RawConfig) ->
     ok = emqx_limiter:delete_listener_limiters(ListenerId),
     create_limiters(ListenerId, RawConfig).
 
-exhaust_limiter(Name, Limiter0) ->
-    Res = emqx_limiter_client_container:try_consume(Limiter0, [{Name, 1}]),
+exhaust_limiter(Name, ListenerId, Limiter0) ->
+    Res = emqx_limiter_conn:try_consume(Limiter0, clientinfo(#{listener => ListenerId}), [{Name, 1}]),
     case Res of
         {true, Limiter} ->
-            exhaust_limiter(Name, Limiter);
+            exhaust_limiter(Name, ListenerId, Limiter);
         {false, Limiter, _Reason} ->
             Limiter
     end.

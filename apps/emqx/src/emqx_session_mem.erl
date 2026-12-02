@@ -220,14 +220,14 @@ create(
     }.
 
 create_limiter(#{listener := ListenerId} = ClientInfo) ->
-    %% A hook callback may install a limiter container here (e.g.
+    %% A hook callback may install the limits here (e.g.
     %% multi-tenant limiters). Otherwise the compact placeholder stays
     %% until refresh_limiter/1 finds a finite delivery limit for the
     %% listener.
     %%
     %% The hook must run here, not at materialization: materialization
     %% is gated by emqx_limiter:session_limits_configured/1, which only
-    %% sees listener-level limits. A hook-installed container (e.g. a
+    %% sees listener-level limits. Hook-installed limits (e.g. a
     %% tenant with delivery limits under a listener with none) must not
     %% depend on that gate.
     refresh_limiter(emqx_hooks:'session.limiter_adjustment'(ClientInfo, {lazy, ListenerId}));
@@ -238,19 +238,19 @@ create_limiter(#{}) ->
     %% recreate a limiter.
     false.
 
-%% Build the delivery limiter container when the session has the placeholder
+%% Install the delivery limits when the session has the placeholder
 %% and the listener has a finite delivery limit. A placeholder delivers
 %% without a limit check.
 refresh_limiter({lazy, ListenerId} = Limiter) ->
     case emqx_limiter:session_limits_configured(ListenerId) of
         false -> Limiter;
-        true -> emqx_limiter:create_session_client_container(ListenerId)
+        true -> emqx_limiter_conn:new()
     end;
 refresh_limiter(Limiter) ->
     Limiter.
 
 -doc """
-Build the delivery limiter container when a finite delivery limit is now
+Install the delivery limits when a finite delivery limit is now
 configured for the listener. The channel calls this on each stats timer, so a
 limit configured at runtime applies after at most one stats interval.
 """.
@@ -793,7 +793,7 @@ dequeue(ClientInfo, Zone, Congested, S, Allowance, Budget, Acc0, Q0, Inflight0, 
     maybe
         {{value, Msg}, Q} ?= dequeue_next(Allowance, Q0),
         Expired = emqx_message:is_expired(Msg, Zone),
-        case Expired orelse try_consume_delivery_rate_limit(Msg, L0) of
+        case Expired orelse try_consume_delivery_rate_limit(ClientInfo, Msg, L0) of
             true = _Expired ->
                 emqx_session_events:handle_event(ClientInfo, {expired, Msg}),
                 dequeue(
@@ -957,7 +957,7 @@ deliver(
             Q = enqueue_msg(ClientInfo, Msg, Q0),
             deliver(ClientInfo, Congested, S, More, Acc0, Q, Inflight, L0, PktId);
         false ->
-            case try_consume_delivery_rate_limit(Msg, L0) of
+            case try_consume_delivery_rate_limit(ClientInfo, Msg, L0) of
                 {true, Limiter} ->
                     Acc = [Publish | Acc0],
                     deliver(ClientInfo, Congested, S, More, Acc, Q0, Inflight, Limiter, PktId);
@@ -997,7 +997,7 @@ deliver(
                 _ -> emqx_mqueue:num_qos12(Q0) > 0
             end,
         false ?= emqx_inflight:is_full(Inflight0),
-        case try_consume_delivery_rate_limit(Msg, L0) of
+        case try_consume_delivery_rate_limit(ClientInfo, Msg, L0) of
             {true, Limiter} ->
                 %% Note that we publish message without shared ack header
                 %% But add to inflight with ack headers
@@ -1516,12 +1516,12 @@ publish_will_message_now(#session{} = Session, #message{} = WillMsg) ->
 %% Delivery rate limiting
 %%--------------------------------------------------------------------
 
-try_consume_delivery_rate_limit(_Msg, Limiter = false) ->
+try_consume_delivery_rate_limit(_ClientInfo, _Msg, Limiter = false) ->
     {true, Limiter};
-try_consume_delivery_rate_limit(_Msg, {lazy, _ListenerId} = Limiter) ->
+try_consume_delivery_rate_limit(_ClientInfo, _Msg, {lazy, _ListenerId} = Limiter) ->
     {true, Limiter};
-try_consume_delivery_rate_limit(Msg, Limiter0) ->
-    Ret = emqx_limiter_client_container:try_consume(Limiter0, [
+try_consume_delivery_rate_limit(ClientInfo, Msg, Limiter0) ->
+    Ret = emqx_limiter_conn:try_consume(Limiter0, ClientInfo, [
         {delivery_bytes, emqx_message:estimate_size(Msg)},
         {delivery_messages, 1}
     ]),

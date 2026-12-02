@@ -2436,8 +2436,8 @@ channel(ClientInfo, InitFields, ListenerOpts) ->
         (connpkt())#mqtt_packet_connect{proto_ver = ?MQTT_PROTO_V5}, Channel
     ).
 
-channel_quota(#{zone := Zone, listener := ListenerId}) ->
-    emqx_limiter:create_channel_client_container(Zone, ListenerId).
+channel_quota(_ClientInfo) ->
+    emqx_limiter_conn:new().
 
 clientinfo() -> clientinfo(#{}).
 clientinfo(InitProps) ->

@@ -241,11 +241,11 @@ tns(#{client_attrs := #{?CLIENT_ATTR_NAME_TNS := Ns}}) ->
 
 %% Bucket index of each name. The channel names and the session names are
 %% in different arrays, so their indexes overlap.
-base(messages) -> 0 * ?SLOTS;
-base(bytes) -> 1 * ?SLOTS;
+base(messages) -> 0;
+base(bytes) -> ?SLOTS;
 base(subscribes) -> 2 * ?SLOTS;
-base(delivery_messages) -> 0 * ?SLOTS;
-base(delivery_bytes) -> 1 * ?SLOTS.
+base(delivery_messages) -> 0;
+base(delivery_bytes) -> ?SLOTS.
 
 array_size(delivery_messages) -> 2 * ?SLOTS;
 array_size(delivery_bytes) -> 2 * ?SLOTS;
